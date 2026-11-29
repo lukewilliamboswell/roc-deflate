@@ -1,9 +1,10 @@
 app [target] {
 	deflate: "../package/main.roc",
-	fuzz: platform "https://github.com/lukewilliamboswell/roc-fuzz/releases/download/0.5.0/9WT86CuwM7ZJBSs8iTd1jLyrUFTTiGp5hcJE63TwswGE.tar.zst",
+	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst",
 }
 
-import fuzz.Fuzz
+import star.Fuzz
+import star.Star
 import deflate.Deflate
 import Plaintext
 
@@ -47,14 +48,14 @@ test! = |input| {
 	}
 	plain = Plaintext.expand(input.pieces)
 	len = List.len(plain)
-	{ value: compressed, stats } = Fuzz.measure!("compress", || Deflate.compress(plain, level))
+	{ value: compressed, stats } = Star.measure!("compress", || Deflate.compress(plain, level))
 	if stats.peak_live_bytes - stats.entry_live_bytes > compress_ceiling(input.level, len) {
 		crash "compress held more live memory than its level's ceiling"
 	}
 	if len <= 256 and stats.requested_bytes > short_input_requested_ceiling(input.level) {
 		crash "compress requested more for a short input than its level's ceiling"
 	}
-	{ value: decoded, stats: decode_stats } = Fuzz.measure!("decompress-declared", || Deflate.decompress(compressed, { max_output: len, expected_size: Declared(len) }))
+	{ value: decoded, stats: decode_stats } = Star.measure!("decompress-declared", || Deflate.decompress(compressed, { max_output: len, expected_size: Declared(len) }))
 	if decoded != Ok(plain) {
 		crash "the stream did not decompress back to the plaintext"
 	}

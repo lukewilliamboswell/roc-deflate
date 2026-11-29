@@ -212,7 +212,11 @@ CompressLazy := [].{
 	## Their lengths and canonical words are prescribed, so constructing a
 	## general Huffman tree for these same frequencies is unnecessary.
 	build_static_codes : U64 -> BlockOut.Codes
-	build_static_codes = |_unused| {
+	build_static_codes = |_unused| fixed_codes
+
+	# All streams use these same immutable lookup tables.
+	fixed_codes : BlockOut.Codes
+	fixed_codes = {
 		litlen_lens = List.repeat(0.U8, DeflateTables.num_litlen_syms).map_with_index(
 			|_, sym|
 				if sym < 144 {
@@ -301,6 +305,7 @@ CompressLazy := [].{
 		var $out = List.reserve(out, 5 * ((in_end + CompressLazy.min_block_length - 1) // CompressLazy.min_block_length).max(1) + in_end)
 		var $bitbuf = 0.U64
 		var $bitcount = 0.U64
+		var $packed = []
 		var $in_next = 0.U64
 		var $max_len = DeflateTables.max_match_len
 		var $nice_len = params.nice_match_length.min(DeflateTables.max_match_len)
@@ -308,7 +313,9 @@ CompressLazy := [].{
 		# indexes its table directly, with its size established before the loop.
 		var $mf3 = Matchfinder.reset_nodes(mf3_0, HcMatchfinder.hash3_size)
 		var $mf4 = Matchfinder.reset_nodes(mf4_0, HcMatchfinder.hash4_size)
-		var $mfnext = Matchfinder.reset_nodes(mfnext_0, Matchfinder.window_size)
+		# Short inputs never publish a chain link beyond their own length.
+		chain_size = in_end.min(Matchfinder.window_size)
+		var $mfnext = Matchfinder.reset_nodes(mfnext_0, chain_size.max(List.len(mfnext_0)))
 		var $base = 0.U64
 		var $nh3 = 0.U64
 		var $nh4 = 0.U64
@@ -341,7 +348,7 @@ CompressLazy := [].{
 			# writes only replace entries and the slide keeps the length, so stating
 			# the size once here lets every table write in the block skip its
 			# bounds test.
-			if (List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < Matchfinder.window_size) {
+			if List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < chain_size {
 				crash "CompressLazy.compress_greedy: hash-chain tables too short"
 			} else {
 			}
@@ -378,7 +385,7 @@ CompressLazy := [].{
 					$base = $base.plus_wrap(Matchfinder.window_size)
 					# The slide keeps the length, but stating it again here is what
 					# lets the table writes below keep skipping their bounds tests.
-					if (List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < Matchfinder.window_size) {
+					if List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < chain_size {
 						crash "CompressLazy.compress_greedy: hash-chain tables too short"
 					} else {
 					}
@@ -646,7 +653,7 @@ CompressLazy := [].{
 						or in_end > List.len(input)
 						or skip_end.plus_wrap(5) > in_end
 						or skip_end.minus_wrap($base) > Matchfinder.window_size
-						or (List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < Matchfinder.window_size)
+						or (List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < chain_size)
 						or $nh3 >= HcMatchfinder.hash3_size
 						or $nh4 >= HcMatchfinder.hash4_size {
 						skipped = match HcTables.skip_bytes($mf3, $mf4, $mfnext, $base, $nh3, $nh4, input, $in_next.plus_wrap(1), in_end, $found.length.minus_wrap(1)) {
@@ -795,7 +802,9 @@ CompressLazy := [].{
 				[],
 				0,
 				is_final,
+				$packed,
 			)
+			$packed = flushed.packed
 			$out = flushed.out
 			$bitbuf = flushed.bitbuf
 			$bitcount = flushed.bitcount
@@ -826,10 +835,54 @@ CompressLazy := [].{
 	compress = |input, params, out|
 		CompressLazy.compress_with(input, params, out, CompressLazy.no_chain_tables).out
 
-	## `compress` in the tables a previous stream left, handing them back with
-	## the stream.
-	compress_with : List(U8), Params, List(U8), ChainTables -> { out : List(U8), mf3 : List(U16), mf4 : List(U16), mfnext : List(U16), seqs : List(BlockOut.Sequence) }
-	compress_with = |input, params, out, tables| {
+	# The original inserts are in increasing position order. Replaying all
+	# still-live positions after the first omission restores each bucket's
+	# latest head, including buckets also written by a normal insertion.
+	# Older heads are rejected at every later position, including after a
+	# slide. Omission begins after a match starts, so replay never rehashes
+	# the stream's synthetic first bucket (both initial hashes are zero).
+	refresh_head3 : List(U16), List(U8), U64, U64, U64 -> List(U16)
+	refresh_head3 = |table, input, base, dirty, end| {
+		var $table = table
+		var $at = dirty.max(end.minus_saturated(Matchfinder.window_size - 1))
+		while $at < end {
+			prefix = U32.from_le_bytes(input, $at) ?? 0
+			hash = Matchfinder.lz_hash(prefix.bitwise_and(0xFFFFFF), HcMatchfinder.hash3_order)
+			node = $at.minus_wrap(base).plus_wrap(Matchfinder.node_bias).to_u16_wrap()
+			$table = List.set($table, hash, node) ?? crash "CompressLazy.refresh_head3: hash index out of bounds"
+			$at = $at.plus_wrap(1)
+		}
+		$table
+	}
+
+	ChainOutput : { out : List(U8), mf3 : List(U16), mf4 : List(U16), mfnext : List(U16), seqs : List(BlockOut.Sequence) }
+
+	ResetNodes :: {}.{
+		initialize : ResetNodes, List(U16), U64 -> List(U16)
+		initialize = |_, table, size| Matchfinder.reset_nodes(table, size)
+	}
+
+	PreparedNodes :: {}.{
+		initialize : PreparedNodes, List(U16), U64 -> List(U16)
+		initialize = |_, table, _| table
+	}
+
+	## Compress using the previous stream's storage, resetting all node tables.
+	compress_with : List(U8), Params, List(U8), ChainTables -> ChainOutput
+	compress_with = |input, params, out, tables|
+		compress_from(input, params, out, tables, ResetNodes.({}))
+
+	## For a no-slide stream with empty heads. Its chain links are only
+	## traversed after they have been written by this stream.
+	compress_prepared : List(U8), Params, List(U8), ChainTables -> ChainOutput
+	compress_prepared = |input, params, out, tables|
+		compress_from(input, params, out, tables, PreparedNodes.({}))
+
+	# Select initialization through static dispatch. The marker carries no
+	# data and is used only at the three table initializers before the loop.
+	compress_from : List(U8), Params, List(U8), ChainTables, mode -> ChainOutput
+		where [mode.initialize : mode, List(U16), U64 -> List(U16)]
+	compress_from = |input, params, out, tables, mode| {
 		mf3_0 = tables.mf3
 		mf4_0 = tables.mf4
 		mfnext_0 = tables.mfnext
@@ -852,16 +905,20 @@ CompressLazy := [].{
 		var $out = List.reserve(out, 5 * ((in_end + CompressLazy.min_block_length - 1) // CompressLazy.min_block_length).max(1) + in_end)
 		var $bitbuf = 0.U64
 		var $bitcount = 0.U64
+		var $packed = []
 		var $in_next = 0.U64
 		var $max_len = DeflateTables.max_match_len
 		var $nice_len = params.nice_match_length.min(DeflateTables.max_match_len)
 		# Keep the hash heads and chain links in separate lists so each search
 		# indexes its table directly, with its size established before the loop.
-		var $mf3 = Matchfinder.reset_nodes(mf3_0, HcMatchfinder.hash3_size)
-		var $mf4 = Matchfinder.reset_nodes(mf4_0, HcMatchfinder.hash4_size)
-		var $mfnext = Matchfinder.reset_nodes(mfnext_0, Matchfinder.window_size)
+		var $mf3 = mode.initialize(mf3_0, HcMatchfinder.hash3_size)
+		var $mf4 = mode.initialize(mf4_0, HcMatchfinder.hash4_size)
+		# Short inputs never publish a chain link beyond their own length.
+		chain_size = in_end.min(Matchfinder.window_size)
+		var $mfnext = mode.initialize(mfnext_0, chain_size.max(List.len(mfnext_0)))
 		var $base = 0.U64
 		var $nh3 = 0.U64
+		var $dirty3 = in_end
 		var $nh4 = 0.U64
 		# One allocation for the whole stream: a block appends its sequences and
 		# the run terminator, and clearing the list afterwards keeps the capacity.
@@ -894,7 +951,7 @@ CompressLazy := [].{
 			# writes only replace entries and the slide keeps the length, so stating
 			# the size once here lets every table write in the block skip its
 			# bounds test.
-			if (List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < Matchfinder.window_size) {
+			if List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < chain_size {
 				crash "CompressLazy.compress: hash-chain tables too short"
 			} else {
 			}
@@ -905,6 +962,10 @@ CompressLazy := [].{
 				in_max_block_end - $in_next,
 				params.max_search_depth,
 			)
+			if $min_len < 5 and $dirty3 < in_end and in_end.minus_wrap($in_next) >= 5 {
+				$mf3 = CompressLazy.refresh_head3($mf3, input, $base, $dirty3, $in_next)
+				$dirty3 = in_end
+			}
 
 			# Wrapping arithmetic on the per-position path: the cursor never passes
 			# the input end, a match is at least three bytes and at most 258, the
@@ -917,6 +978,10 @@ CompressLazy := [].{
 				# been seen for its own literal distribution to mean something.
 				if $in_next >= $next_recalc_min_len {
 					$min_len = CompressLazy.recalculate_min_match_len($freqs_litlen, params.max_search_depth)
+					if $min_len < 5 and $dirty3 < in_end and in_end.minus_wrap($in_next) >= 5 {
+						$mf3 = CompressLazy.refresh_head3($mf3, input, $base, $dirty3, $in_next)
+						$dirty3 = in_end
+					}
 					$next_recalc_min_len = $next_recalc_min_len.plus_wrap(in_end.minus_wrap($next_recalc_min_len).min($in_next.minus_wrap(in_block_begin)))
 				} else {
 				}
@@ -939,7 +1004,7 @@ CompressLazy := [].{
 					$base = $base.plus_wrap(Matchfinder.window_size)
 					# The slide keeps the length, but stating it again here is what
 					# lets the table writes below keep skipping their bounds tests.
-					if (List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < Matchfinder.window_size) {
+					if List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < chain_size {
 						crash "CompressLazy.compress: hash-chain tables too short"
 					} else {
 					}
@@ -1178,7 +1243,7 @@ CompressLazy := [].{
 								$base = $base.plus_wrap(Matchfinder.window_size)
 								# The slide keeps the length, but stating it again here is what
 								# lets the table writes below keep skipping their bounds tests.
-								if (List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < Matchfinder.window_size) {
+								if List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < chain_size {
 									crash "CompressLazy.compress: hash-chain tables too short"
 								} else {
 								}
@@ -1406,7 +1471,7 @@ CompressLazy := [].{
 									$base = $base.plus_wrap(Matchfinder.window_size)
 									# The slide keeps the length, but stating it again here is what
 									# lets the table writes below keep skipping their bounds tests.
-									if (List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < Matchfinder.window_size) {
+									if List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < chain_size {
 										crash "CompressLazy.compress: hash-chain tables too short"
 									} else {
 									}
@@ -1673,7 +1738,7 @@ CompressLazy := [].{
 									or in_end > List.len(input)
 									or skip_end.plus_wrap(5) > in_end
 									or skip_end.minus_wrap($base) > Matchfinder.window_size
-									or (List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < Matchfinder.window_size)
+									or (List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < chain_size)
 									or $nh3 >= HcMatchfinder.hash3_size
 									or $nh4 >= HcMatchfinder.hash4_size {
 									skipped = match HcTables.skip_bytes($mf3, $mf4, $mfnext, $base, $nh3, $nh4, input, $in_next, in_end, $skip_after) {
@@ -1685,6 +1750,25 @@ CompressLazy := [].{
 									$base = skipped.in_cur_base
 									$nh3 = skipped.next_hash3
 									$nh4 = skipped.next_hash4
+								} else if $min_len >= 5 and $cur_offset > 1 and $skip_after >= 16 {
+									# These searches start with a best length of at least
+									# four, so none can use a three-byte head. Defer only
+									# these inserts and keep the next hash ready for normal
+									# insertion, as well as the original window slides.
+									$dirty3 = $dirty3.min($in_next)
+									var $skip_at = $in_next
+									var $skip_node = $skip_at.minus_wrap($base).plus_wrap(Matchfinder.node_bias)
+									while $skip_at < skip_end {
+										prev_head = List.get($mf4, $nh4) ?? 0
+										$mfnext = List.set($mfnext, $skip_node.bitwise_and(32767), prev_head) ?? crash "CompressLazy.compress: chain index out of bounds"
+										$mf4 = List.set($mf4, $nh4, $skip_node.to_u16_wrap()) ?? crash "CompressLazy.compress: hash4 index out of bounds"
+										$skip_at = $skip_at.plus_wrap(1)
+										$skip_node = $skip_node.plus_wrap(1)
+										prefix = U32.from_le_bytes(input, $skip_at) ?? 0
+										$nh4 = Matchfinder.lz_hash(prefix, HcMatchfinder.hash4_order)
+									}
+									prefix = U32.from_le_bytes(input, skip_end) ?? 0
+									$nh3 = Matchfinder.lz_hash(prefix.bitwise_and(0xFFFFFF), HcMatchfinder.hash3_order)
 								} else {
 									last_start = in_end - 5
 									skip_limit = if skip_end < last_start { skip_end } else { last_start }
@@ -1692,6 +1776,28 @@ CompressLazy := [].{
 									# The node is carried already biased. The bias is one window, so masking
 									# the biased node gives the position's chain slot as well.
 									var $skip_node = $skip_at.minus_wrap($base).plus_wrap(Matchfinder.node_bias)
+									# Except for the final three prefixes, an offset-one
+									# match has identical hash buckets. Publish each head
+									# once after linking all positions in their original order.
+									if $cur_offset == 1 and $skip_after >= 8
+										and (List.get($mf4, $nh4) ?? 0).to_u64() == $skip_node.minus_wrap(1) {
+										repeat_end = skip_limit.minus_wrap(3)
+										repeat_limit = repeat_end.minus_wrap($base)
+										var $slot = $skip_node.bitwise_and(32767)
+										while $slot < repeat_limit {
+											$mfnext = List.set($mfnext, $slot, $slot.plus_wrap(32767).to_u16_wrap())
+												?? crash "CompressLazy.compress: repeat chain index out of bounds"
+											$slot = $slot.plus_wrap(1)
+										}
+										$skip_at = repeat_end
+										$skip_node = repeat_limit.plus_wrap(Matchfinder.node_bias)
+										last_node = $skip_node.minus_wrap(1).to_u16_wrap()
+										$mf3 = List.set($mf3, $nh3, last_node) ?? crash "CompressLazy.compress: repeat hash3 index out of bounds"
+										$mf4 = List.set($mf4, $nh4, last_node) ?? crash "CompressLazy.compress: repeat hash4 index out of bounds"
+										next_prefix = U32.from_le_bytes(input, $skip_at) ?? 0
+										$nh3 = Matchfinder.lz_hash(next_prefix.bitwise_and(0xFFFFFF), HcMatchfinder.hash3_order)
+										$nh4 = Matchfinder.lz_hash(next_prefix, HcMatchfinder.hash4_order)
+									}
 									while $skip_at < skip_limit {
 										skip_node = $skip_node.to_u16_wrap()
 										prev_head = List.get($mf4, $nh4) ?? 0
@@ -1793,7 +1899,9 @@ CompressLazy := [].{
 				[],
 				0,
 				is_final,
+				$packed,
 			)
+			$packed = flushed.packed
 			$out = flushed.out
 			$bitbuf = flushed.bitbuf
 			$bitcount = flushed.bitcount

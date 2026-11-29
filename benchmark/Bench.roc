@@ -218,6 +218,7 @@ Bench := [].{
 	}
 }
 
+widths : List(U64)
 widths = [9, 10, 10, 8, 12, 9]
 
 # An environment variable, or `fallback` when it is unset or empty, as with

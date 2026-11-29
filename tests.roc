@@ -22,7 +22,7 @@
 ##
 ##     nix develop -c ./tests.roc
 app [main!] {
-	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.27.0/9yjxqdGTP4xSpSEmDazwTmRsehfRZzA19pwEKkR6fj1g.tar.zst",
+	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
 }
 
 import pf.Stdout
@@ -42,7 +42,7 @@ main! = |_| {
 	build!("tests/ratios.roc", "tests/ratios")?
 	run!("./tests/ratios", [])?
 
-	# roc-fuzz's platform runs on Linux x86-64 and Apple Silicon macOS only.
+	# roc-star's platform runs on Linux x86-64 and Apple Silicon macOS only.
 	target = System.target!()
 	fuzzable =
 		match (target.os(), target.arch()) {
@@ -54,7 +54,7 @@ main! = |_| {
 		Stdout.line!("== fuzz targets: examples, allocation ceilings, and a short exploration")?
 		run!("roc", ["fuzz.roc"])?
 	} else {
-		Stdout.line!("== fuzz targets: skipped, roc-fuzz runs on Linux x86-64 and Apple Silicon macOS")?
+		Stdout.line!("== fuzz targets: skipped, roc-star runs on Linux x86-64 and Apple Silicon macOS")?
 	}
 	Ok({})
 }

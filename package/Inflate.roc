@@ -40,9 +40,9 @@ Inflate := [].{
 	## Fresh working state, holding no tables yet.
 	new_scratch : () -> Scratch
 	new_scratch = || {
-		litlen: List.repeat(0.U32, Inflate.litlen_enough),
-		offset: List.repeat(0.U32, Inflate.offset_enough),
-		precode: List.repeat(0.U32, Inflate.precode_enough),
+		litlen: [],
+		offset: [],
+		precode: [],
 		offsets: [],
 		sorted: [],
 		static_loaded: False,
@@ -71,16 +71,28 @@ Inflate := [].{
 	## back fresh state instead.
 	inflate : Scratch, List(U8), List(U8), U64, U64 -> { scratch : Scratch, output : Try(List(U8), [CorruptData, UnexpectedEnd, OutputLimitExceeded]) }
 	inflate = |scratch, input, out, max_output, reserve| {
+		done = Inflate.inflate_from(scratch, input, 0, out, max_output, reserve)
+		{ scratch: done.scratch, output: done.output.map_ok(|ok| ok.out) }
+	}
+
+	## `inflate` for a stream that starts `in_start` bytes into `input`, such
+	## as one inside a gzip member, giving the index of the first byte after
+	## the stream as `in_end` too.
+	##
+	## `in_end` counts only the bytes the stream used, not the ones the
+	## bitbuffer read ahead, so it is where whatever follows the stream begins.
+	inflate_from : Scratch, List(U8), U64, List(U8), U64, U64 -> { scratch : Scratch, output : Try({ out : List(U8), in_end : U64 }, [CorruptData, UnexpectedEnd, OutputLimitExceeded]) }
+	inflate_from = |scratch, input, in_start, out, max_output, reserve| {
 		# The reservation and the match-copy scratch past it.
 		reserved = if reserve == 0 or max_output == 0 { out } else { List.reserve(out, reserve.min(max_output).plus_saturated(Inflate.copy_scratch)) }
-		match Inflate.inflate_stream(scratch, input, reserved, max_output) {
-			Ok(done) => { scratch: done.scratch, output: Ok(done.out) }
+		match Inflate.inflate_stream(scratch, input, in_start, reserved, max_output) {
+			Ok(done) => { scratch: done.scratch, output: Ok({ out: done.out, in_end: done.in_end }) }
 			Err(err) => { scratch: Inflate.new_scratch(), output: Err(err) }
 		}
 	}
 
-	inflate_stream : Scratch, List(U8), List(U8), U64 -> Try({ scratch : Scratch, out : List(U8) }, [CorruptData, UnexpectedEnd, OutputLimitExceeded])
-	inflate_stream = |scratch, input, out, max_output| {
+	inflate_stream : Scratch, List(U8), U64, List(U8), U64 -> Try({ scratch : Scratch, out : List(U8), in_end : U64 }, [CorruptData, UnexpectedEnd, OutputLimitExceeded])
+	inflate_stream = |scratch, input, in_start, out, max_output| {
 		in_len = List.len(input)
 		out_start = List.len(out)
 		# The most bytes the output may hold, which no list length reaches
@@ -92,7 +104,7 @@ Inflate := [].{
 		}
 
 		var $out = out
-		var $in_next = 0.U64
+		var $in_next = in_start.min(in_len)
 		var $bitbuf = 0.U64
 		var $bitsleft = 0.U64
 		var $overread = 0.U64
@@ -100,9 +112,9 @@ Inflate := [].{
 
 		# The tables round-trip through read_dynamic_header,
 		# build_block_tables and inflate_block back here.
-		var $litlen_scratch = scratch.litlen
-		var $offset_scratch = scratch.offset
-		var $precode_scratch = scratch.precode
+		var $litlen_scratch = Inflate.table_of(scratch.litlen, Inflate.litlen_enough)
+		var $offset_scratch = Inflate.table_of(scratch.offset, Inflate.offset_enough)
+		var $precode_scratch = Inflate.table_of(scratch.precode, Inflate.precode_enough)
 		var $offsets = scratch.offsets
 		var $sorted = scratch.sorted
 		var $static_loaded = scratch.static_loaded
@@ -207,10 +219,15 @@ Inflate := [].{
 
 		# Consuming any of the implicit appended zero bytes means the stream
 		# was truncated.
-		if $overread > $bitsleft.shr_zf_wrap(3) {
+		unread = $bitsleft.shr_zf_wrap(3)
+		if $overread > unread {
 			Err(UnexpectedEnd)
 		} else {
 			Ok({
+				# The whole bytes the bitbuffer holds were read ahead, not used,
+				# apart from the implicit zeros, which were never input. This is
+				# libdeflate's `actual_in_nbytes`.
+				in_end: $in_next - (unread - $overread),
 				scratch: {
 					litlen: $litlen_scratch,
 					offset: $offset_scratch,
@@ -360,6 +377,22 @@ Inflate := [].{
 	## The most symbols any DEFLATE code has: the litlen code's 288.
 	max_num_syms : U64
 	max_num_syms = 288
+
+	## A decode table of `n` entries: `table` when it already has that many,
+	## as a reused decoder's does, or else a fresh one. Its contents do not
+	## matter, since a build writes every entry a decode reads.
+	##
+	## The fresh table is made here, from a length passed in, rather than in
+	## `new_scratch`: a `List.repeat` of a constant length is evaluated when
+	## the program is compiled, into a static list that every stream's first
+	## write would have to copy.
+	table_of : List(U32), U64 -> List(U32)
+	table_of = |table, n|
+		if List.len(table) == n {
+			table
+		} else {
+			List.repeat(0, n)
+		}
 
 	## A list of `n` elements whose contents do not matter beyond a zero
 	## first element, reusing `list` when it already has that length. That

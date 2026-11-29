@@ -56,6 +56,7 @@ CompressFast := [].{
 		var $out = List.reserve(out, 5 * ((in_end + CompressLazy.min_block_length - 1) // CompressLazy.min_block_length).max(1) + in_end)
 		var $bitbuf = 0.U64
 		var $bitcount = 0.U64
+		var $packed = []
 		var $in_next = 0.U64
 		var $max_len = DeflateTables.max_match_len
 		var $nice_len = nice_match_length.min(DeflateTables.max_match_len)
@@ -391,7 +392,9 @@ CompressFast := [].{
 				[],
 				0,
 				is_final,
+				$packed,
 			)
+			$packed = flushed.packed
 			$out = flushed.out
 			$bitbuf = flushed.bitbuf
 			$bitcount = flushed.bitcount

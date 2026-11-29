@@ -20,9 +20,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Test and bundle with the same prebuilt nightly as the flake.
   test:
     name: Required
-    uses: niclas-ahden/roc-workflows/.github/workflows/test.yml@v3
+    uses: niclas-ahden/roc-workflows/.github/workflows/suite.yml@v3
+    with:
+      roc: nightly-2026-11-27-f79ae91
+      label: Tests
+      setup: .github/scripts/install-libdeflate.sh
+      os: '["ubuntu-24.04", "macos-15"]'
 
   draft:
     name: Draft

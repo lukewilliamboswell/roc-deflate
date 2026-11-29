@@ -34,21 +34,17 @@ BtMatchfinder := [].{
 	hash4_size : U64
 	hash4_size = 65536
 
-	child_size : U64
-	child_size = 2 * Matchfinder.window_size
-
-	## The three tables share one list: the child slots first, so a child
-	## index needs no offset, then the length-4 heads, then the length-3 heads.
-	## One list keeps one base pointer live through the tree walk instead of
-	## three, and one slide covers all of them.
-	hash4_base : U64
-	hash4_base = BtMatchfinder.child_size
-
+	## The hash heads come first at fixed offsets. A short input never slides
+	## the window, so it only needs two child slots per input position.
 	hash3_base : U64
-	hash3_base = BtMatchfinder.child_size + BtMatchfinder.hash4_size
+	hash3_base = BtMatchfinder.hash4_size
 
-	table_size : U64
-	table_size = BtMatchfinder.child_size + BtMatchfinder.hash4_size + BtMatchfinder.hash3_size
+	child_base : U64
+	child_base = BtMatchfinder.hash4_size + BtMatchfinder.hash3_size
+
+	table_size : U64 -> U64
+	table_size = |input_len|
+		BtMatchfinder.child_base + 2 * input_len.min(Matchfinder.window_size)
 
 	## Bytes that must be readable at the position: four for the sequence and
 	## one more for the next position's hash.
@@ -96,7 +92,7 @@ BtMatchfinder := [].{
 		# bounds test rejects anything that wrapped, so a checked add would only
 		# put an overflow branch ahead of every step of the tree walk.
 		var $mf = tables_0
-		if List.len($mf) < BtMatchfinder.table_size {
+		if List.len($mf) < BtMatchfinder.child_base.plus_wrap(cur_pos.plus_wrap(1).times_wrap(2)) {
 			crash "BtMatchfinder: tables too short"
 		} else {
 		}
@@ -118,7 +114,7 @@ BtMatchfinder := [].{
 		# Both buckets the next position reads are known now, a whole walk
 		# before they are needed, so start bringing them into the cache.
 		$mf = List.prefetched($mf, BtMatchfinder.hash3_base.plus_wrap(out_hash3.times_wrap(2)))
-		$mf = List.prefetched($mf, BtMatchfinder.hash4_base.plus_wrap(out_hash4))
+		$mf = List.prefetched($mf, out_hash4)
 		pos = cur_pos.plus_wrap(Matchfinder.node_bias).to_u16_wrap()
 
 		# The length-3 hash keeps two ways, so a short match survives one
@@ -159,7 +155,7 @@ BtMatchfinder := [].{
 		} else {
 		}
 
-		slot4 = BtMatchfinder.hash4_base.plus_wrap(hash4.bitwise_and(0xFFFF))
+		slot4 = hash4.bitwise_and(0xFFFF)
 		node4 = List.get($mf, slot4) ?? 0
 		$mf = match List.set($mf, slot4, pos) {
 			Ok(next) => next
@@ -167,7 +163,7 @@ BtMatchfinder := [].{
 		}
 
 		# The two subtrees being rebuilt hang off this position's child slots.
-		var $pending_lt = cur_pos.bitwise_and(32767).times_wrap(2)
+		var $pending_lt = BtMatchfinder.child_base.plus_wrap(cur_pos.bitwise_and(32767).times_wrap(2))
 		var $pending_gt = $pending_lt.plus_wrap(1)
 
 		if node4.to_u64() <= cur_pos {
@@ -221,7 +217,7 @@ BtMatchfinder := [].{
 					if $len >= nice_len {
 						# Long enough to stop: hand this node's subtrees to the
 						# two pending slots and leave the tree as it stands.
-						ns = $node.to_u64().bitwise_and(32767).times_wrap(2)
+						ns = BtMatchfinder.child_base.plus_wrap($node.to_u64().bitwise_and(32767).times_wrap(2))
 						node_lt = List.get($mf, ns) ?? 0
 						node_gt = List.get($mf, ns.plus_wrap(1)) ?? 0
 						$mf = match List.set($mf, $pending_lt, node_lt) {
@@ -241,7 +237,7 @@ BtMatchfinder := [].{
 			}
 
 			if $walking == 1 {
-				ns = $node.to_u64().bitwise_and(32767).times_wrap(2)
+				ns = BtMatchfinder.child_base.plus_wrap($node.to_u64().bitwise_and(32767).times_wrap(2))
 				if (List.get(input, match_at.plus_wrap($len)) ?? 0) < (List.get(input, in_next.plus_wrap($len)) ?? 0) {
 					# This node sorts before the current position, so it and its
 					# left subtree belong to the lesser side.
@@ -305,7 +301,7 @@ BtMatchfinder := [].{
 	skip_byte : List(U16), U64, U64, List(U8), U64, U64, U64, U64 -> State
 	skip_byte = |tables_0, nh3, nh4, input, in_base, cur_pos, nice_len, max_search_depth| {
 		var $mf = tables_0
-		if List.len($mf) < BtMatchfinder.table_size {
+		if List.len($mf) < BtMatchfinder.child_base.plus_wrap(cur_pos.plus_wrap(1).times_wrap(2)) {
 			crash "BtMatchfinder: tables too short"
 		} else {
 		}
@@ -325,7 +321,7 @@ BtMatchfinder := [].{
 		# Both buckets the next position reads are known now, a whole walk
 		# before they are needed, so start bringing them into the cache.
 		$mf = List.prefetched($mf, BtMatchfinder.hash3_base.plus_wrap(out_hash3.times_wrap(2)))
-		$mf = List.prefetched($mf, BtMatchfinder.hash4_base.plus_wrap(out_hash4))
+		$mf = List.prefetched($mf, out_hash4)
 		pos = cur_pos.plus_wrap(Matchfinder.node_bias).to_u16_wrap()
 
 		slot3 = BtMatchfinder.hash3_base.plus_wrap(hash3.bitwise_and(0xFFFF).times_wrap(2))
@@ -339,14 +335,14 @@ BtMatchfinder := [].{
 			Err(_) => crash "BtMatchfinder.skip_byte: tables index out of bounds"
 		}
 
-		slot4 = BtMatchfinder.hash4_base.plus_wrap(hash4.bitwise_and(0xFFFF))
+		slot4 = hash4.bitwise_and(0xFFFF)
 		node4 = List.get($mf, slot4) ?? 0
 		$mf = match List.set($mf, slot4, pos) {
 			Ok(next) => next
 			Err(_) => crash "BtMatchfinder.skip_byte: tables index out of bounds"
 		}
 
-		var $pending_lt = cur_pos.bitwise_and(32767).times_wrap(2)
+		var $pending_lt = BtMatchfinder.child_base.plus_wrap(cur_pos.bitwise_and(32767).times_wrap(2))
 		var $pending_gt = $pending_lt.plus_wrap(1)
 
 		if node4.to_u64() <= cur_pos {
@@ -388,7 +384,7 @@ BtMatchfinder := [].{
 			if (List.get(input, match_at.plus_wrap($len)) ?? 0) == (List.get(input, in_next.plus_wrap($len)) ?? 0) {
 				$len = Matchfinder.lz_extend(input, in_next, match_at, $len.plus_wrap(1), nice_len)
 				if $len >= nice_len {
-					ns = $node.to_u64().bitwise_and(32767).times_wrap(2)
+					ns = BtMatchfinder.child_base.plus_wrap($node.to_u64().bitwise_and(32767).times_wrap(2))
 					node_lt = List.get($mf, ns) ?? 0
 					node_gt = List.get($mf, ns.plus_wrap(1)) ?? 0
 					$mf = match List.set($mf, $pending_lt, node_lt) {
@@ -406,7 +402,7 @@ BtMatchfinder := [].{
 			}
 
 			if $walking == 1 {
-				ns = $node.to_u64().bitwise_and(32767).times_wrap(2)
+				ns = BtMatchfinder.child_base.plus_wrap($node.to_u64().bitwise_and(32767).times_wrap(2))
 				if (List.get(input, match_at.plus_wrap($len)) ?? 0) < (List.get(input, in_next.plus_wrap($len)) ?? 0) {
 					$mf = match List.set($mf, $pending_lt, $node) {
 						Ok(next) => next
