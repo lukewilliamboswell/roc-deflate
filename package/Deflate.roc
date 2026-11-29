@@ -1,5 +1,7 @@
 import Inflate
 import CompressLazy
+import Matchfinder
+import HcMatchfinder
 import CompressFast
 import CompressOptimal
 
@@ -110,6 +112,38 @@ Deflate := [].{
 		{ compressor: { level: comp.level, tables: done.tables }, output: done.out }
 	}
 
+	## Workspace for consecutive short streams at level six. Empty until used.
+	ShortCompressor :: [Unallocated, Saved(CompressLazy.ChainTables)]
+
+	short_input_limit : U64
+	short_input_limit = 16_384
+
+	short_compressor : () -> ShortCompressor
+	short_compressor = || ShortCompressor.(Unallocated)
+
+	compress_short_into : ShortCompressor, List(U8), List(U8) -> Try({ compressor : ShortCompressor, output : List(U8) }, [TooLarge])
+	compress_short_into = |comp, input, out| {
+		if input.len() > Deflate.short_input_limit {
+			return Err(TooLarge)
+		}
+		if input.len() <= 31 {
+			return Ok({ compressor: comp, output: store_uncompressed(input, out) })
+		}
+		chain = match comp {
+			ShortCompressor.(Saved(tables)) => tables
+			ShortCompressor.(Unallocated) => {
+				mf3: Matchfinder.init_nodes(HcMatchfinder.hash3_size),
+				mf4: Matchfinder.init_nodes(HcMatchfinder.hash4_size),
+				mfnext: Matchfinder.init_nodes(Matchfinder.window_size),
+				seqs: [],
+			}
+		}
+		done = CompressLazy.compress_prepared(input, params_for(6), out, chain)
+		clean = clear_small_heads(input, done.mf3, done.mf4)
+		tables = { mf3: clean.mf3, mf4: clean.mf4, mfnext: done.mfnext, seqs: done.seqs }
+		Ok({ compressor: ShortCompressor.(Saved(tables)), output: done.out })
+	}
+
 	## The largest a compressed stream can be, matching libdeflate's bound.
 	##
 	## The compressor never uses a compressed block where an uncompressed one
@@ -208,6 +242,26 @@ reserve_for = |input, bounds|
 		Declared(n) => n
 		Unknown => List.len(input).min(U64.highest // 3) * 3
 	}
+
+# Every head write in a short stream used either the initial zero hash or
+# the hash of a four-byte prefix of the input. Links are overwritten before
+# a new head can publish a position, and no window slide is possible here.
+clear_small_heads : List(U8), List(U16), List(U16) -> { mf3 : List(U16), mf4 : List(U16) }
+clear_small_heads = |input, head3, head4| {
+	var $mf3 = List.set(head3, 0, 0) ?? crash "invalid deflate head3 table"
+	var $mf4 = List.set(head4, 0, 0) ?? crash "invalid deflate head4 table"
+	end = input.len().minus_wrap(3)
+	var $i = 0
+	while $i < end {
+		prefix = U32.from_le_bytes(input, $i) ?? 0
+		hash3 = Matchfinder.lz_hash(prefix.bitwise_and(0xFFFFFF), HcMatchfinder.hash3_order)
+		hash4 = Matchfinder.lz_hash(prefix, HcMatchfinder.hash4_order)
+		$mf3 = List.set($mf3, hash3, 0) ?? crash "invalid deflate hash3 index"
+		$mf4 = List.set($mf4, hash4, 0) ?? crash "invalid deflate hash4 index"
+		$i = $i.plus_wrap(1)
+	}
+	{ mf3: $mf3, mf4: $mf4 }
+}
 
 # The tables a level's compressor works in.
 Tables : [
