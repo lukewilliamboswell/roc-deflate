@@ -301,8 +301,9 @@ BlockOut := [].{
 	## A codeword and its length in one word: the codeword in the low half
 	## and the length above it. The writer then looks each symbol up once and
 	## keeps one table live instead of two.
-	append_codes : List(U64), List(U32), List(U8), U64 -> List(U64)
-	append_codes = |packed, codewords, lens, n| {
+	append_codes : List(U64), List(U32), List(U8) -> List(U64)
+	append_codes = |packed, codewords, lens| {
+		n = List.len(codewords)
 		var $packed = packed
 		var $i = 0.U64
 		while $i < n {
@@ -340,6 +341,9 @@ BlockOut := [].{
 	## five, so the regions are sized to cover those fields.
 	packed_full_base : U64
 	packed_full_base = DeflateTables.num_litlen_syms
+
+	length_padding : List(U64)
+	length_padding = List.repeat(0, 512 - (DeflateTables.max_match_len + 1))
 
 	packed_offset_base : U64
 	packed_offset_base = BlockOut.packed_full_base + 512
@@ -738,11 +742,9 @@ BlockOut := [].{
 			if use_items == 0 {
 				# Fill the three regions in one workspace and carry it to the next block.
 				$packed = List.reserve(List.clear($packed), BlockOut.packed_size)
-				$packed = BlockOut.append_codes($packed, w_litlen_codewords, w_litlen_lens, BlockOut.packed_full_base)
-				$packed = BlockOut.append_codes($packed, full_codewords, full_lens, 512)
+				$packed = BlockOut.append_codes($packed, w_litlen_codewords, w_litlen_lens)
+				$packed = BlockOut.append_codes($packed, full_codewords, full_lens).concat(BlockOut.length_padding)
 				$packed = BlockOut.append_offsets($packed, w_offset_codewords, w_offset_lens)
-				# The offset index is five bits even when the dynamic alphabet is smaller.
-				$packed = $packed.concat(List.repeat(0.U64, BlockOut.packed_size - List.len($packed)))
 				written = BlockOut.write_sequences($out, $bitbuf, $bitcount, input, $in_next, seqs, $packed)
 				$out = written.out
 				$bitbuf = written.bitbuf

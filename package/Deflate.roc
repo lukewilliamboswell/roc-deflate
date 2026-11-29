@@ -662,11 +662,11 @@ expect {
 }
 
 # One compressor gives the same bytes as `compress`, stream after stream, at
-# every level: shorter, longer and stored inputs in turn, so every table is
-# reused after a different-sized stream.
+# every level: shorter, longer and stored inputs in turn, crossing the window
+# boundary before returning to a short stream.
 expect {
 	text = "the cat, the cow, the crow, then the cricket saw the cow again and again".to_utf8()
-	inputs = [List.join(List.repeat(text, 40)), text, List.sublist(text, { start: 0, len: 10 }), List.join(List.repeat(text, 400)), List.repeat(0, 3000)]
+	inputs = [List.join(List.repeat(text, 40)), text, List.sublist(text, { start: 0, len: 10 }), List.join(List.repeat(text, 512)), List.repeat(0, 3000)]
 	var $ok = True
 	for level in Deflate.Level.all {
 		var $comp = Deflate.compressor(level)

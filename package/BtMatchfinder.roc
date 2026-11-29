@@ -92,7 +92,7 @@ BtMatchfinder := [].{
 		# bounds test rejects anything that wrapped, so a checked add would only
 		# put an overflow branch ahead of every step of the tree walk.
 		var $mf = tables_0
-		if List.len($mf) < BtMatchfinder.child_base.plus_wrap(2 * cur_pos.plus_wrap(1)) {
+		if List.len($mf) < BtMatchfinder.child_base.plus_wrap(cur_pos.plus_wrap(1).times_wrap(2)) {
 			crash "BtMatchfinder: tables too short"
 		} else {
 		}
@@ -301,7 +301,7 @@ BtMatchfinder := [].{
 	skip_byte : List(U16), U64, U64, List(U8), U64, U64, U64, U64 -> State
 	skip_byte = |tables_0, nh3, nh4, input, in_base, cur_pos, nice_len, max_search_depth| {
 		var $mf = tables_0
-		if List.len($mf) < BtMatchfinder.child_base.plus_wrap(2 * cur_pos.plus_wrap(1)) {
+		if List.len($mf) < BtMatchfinder.child_base.plus_wrap(cur_pos.plus_wrap(1).times_wrap(2)) {
 			crash "BtMatchfinder: tables too short"
 		} else {
 		}
