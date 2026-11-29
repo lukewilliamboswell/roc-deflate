@@ -40,9 +40,9 @@ Inflate := [].{
 	## Fresh working state, holding no tables yet.
 	new_scratch : () -> Scratch
 	new_scratch = || {
-		litlen: List.repeat(0.U32, Inflate.litlen_enough),
-		offset: List.repeat(0.U32, Inflate.offset_enough),
-		precode: List.repeat(0.U32, Inflate.precode_enough),
+		litlen: [],
+		offset: [],
+		precode: [],
 		offsets: [],
 		sorted: [],
 		static_loaded: False,
@@ -112,9 +112,9 @@ Inflate := [].{
 
 		# The tables round-trip through read_dynamic_header,
 		# build_block_tables and inflate_block back here.
-		var $litlen_scratch = scratch.litlen
-		var $offset_scratch = scratch.offset
-		var $precode_scratch = scratch.precode
+		var $litlen_scratch = Inflate.table_of(scratch.litlen, Inflate.litlen_enough)
+		var $offset_scratch = Inflate.table_of(scratch.offset, Inflate.offset_enough)
+		var $precode_scratch = Inflate.table_of(scratch.precode, Inflate.precode_enough)
 		var $offsets = scratch.offsets
 		var $sorted = scratch.sorted
 		var $static_loaded = scratch.static_loaded
@@ -377,6 +377,22 @@ Inflate := [].{
 	## The most symbols any DEFLATE code has: the litlen code's 288.
 	max_num_syms : U64
 	max_num_syms = 288
+
+	## A decode table of `n` entries: `table` when it already has that many,
+	## as a reused decoder's does, or else a fresh one. Its contents do not
+	## matter, since a build writes every entry a decode reads.
+	##
+	## The fresh table is made here, from a length passed in, rather than in
+	## `new_scratch`: a `List.repeat` of a constant length is evaluated when
+	## the program is compiled, into a static list that every stream's first
+	## write would have to copy.
+	table_of : List(U32), U64 -> List(U32)
+	table_of = |table, n|
+		if List.len(table) == n {
+			table
+		} else {
+			List.repeat(0, n)
+		}
 
 	## A list of `n` elements whose contents do not matter beyond a zero
 	## first element, reusing `list` when it already has that length. That
