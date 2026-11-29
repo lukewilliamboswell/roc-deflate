@@ -113,6 +113,20 @@ The gap narrows as the level rises, since the deeper searches amortize the per-p
 
 Reproduce it on your machine with `nix develop -c ./benchmark/compress.roc [level]`, which downloads and verifies the corpus on first run, then runs both engines under mimalloc, compressing into a caller-allocated buffer sized by libdeflate's own bound, and compares the two streams byte for byte. `nix develop -c ./benchmark/decompress.roc` does the same for the decompressor. The dev shell provides the libdeflate source, mimalloc, and the C compiler, so no sibling libdeflate checkout is needed. Set `CORPUS_FILES=xml` (or any space-separated list of Silesia names) for a quicker run.
 
+### Measuring cost
+
+[benchmark/workloads.roc](benchmark/workloads.roc) holds workloads for the `bench` command of [roc-star](https://github.com/lukewilliamboswell/roc-star), which reports retired instructions, time, bytes allocated and peak live memory per run, how each grows with the size, and which functions and lines they come from. It covers many small streams compressed one at a time and through one `Compressor`, one stream of growing size at a level of each parser, noise and zeros, and decompression of one large stream and of many small ones, with and without one `Decoder`.
+
+roc-star has no release yet, so the app finds its platform in a checkout of roc-star beside this one (`../roc-fuzz`), and CI does not build it. Build it with `--debug`, without `--fuzz`, to a new output path each time, then run it:
+
+```sh
+roc build --debug benchmark/workloads.roc --output=/tmp/deflate-bench-1
+/tmp/deflate-bench-1 bench --agent --output=/tmp/deflate-bench
+/tmp/deflate-bench-1 bench 'many small streams, level 6' --agent --output=/tmp/deflate-bench
+```
+
+`--agent` prints one Markdown report and, given the same `--output`, compares it with the previous run there. Compare instructions and bytes before and after a change: time varies from run to run.
+
 ## Testing
 
 `nix develop -c ./tests.roc` (the flake provides `gzip` and libdeflate's `libdeflate-gzip`) runs:
