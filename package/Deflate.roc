@@ -134,7 +134,7 @@ Deflate := [].{
 			ShortCompressor.(Unallocated) => {
 				mf3: Matchfinder.init_nodes(HcMatchfinder.hash3_size),
 				mf4: Matchfinder.init_nodes(HcMatchfinder.hash4_size),
-				mfnext: Matchfinder.init_nodes(Matchfinder.window_size),
+				mfnext: Matchfinder.init_nodes(Deflate.short_input_limit),
 				seqs: [],
 			}
 		}
@@ -679,6 +679,27 @@ expect {
 		}
 	}
 	$ok
+}
+
+# The short workspace can change stream length and contents, including stored
+# blocks between matched blocks. It appends to the caller's output prefix.
+expect {
+	text = "the cat, the cow, the crow, then the cricket saw the cow again and again".to_utf8()
+	inputs = [text, List.repeat(0, Deflate.short_input_limit), [], List.join(List.repeat(text, 40)), text]
+	var $comp = Deflate.short_compressor()
+	var $ok = True
+	for input in inputs {
+		match Deflate.compress_short_into($comp, input, [7, 8]) {
+			Ok(done) => {
+				$comp = done.compressor
+				$ok = $ok and done.output == Deflate.compress_into(input, 6, [7, 8])
+			}
+			Err(TooLarge) => {
+				$ok = False
+			}
+		}
+	}
+	$ok and Deflate.compress_short_into($comp, List.repeat(0, Deflate.short_input_limit + 1), []).is_err()
 }
 
 # A level from a runtime number is checked there, and every level is listed

@@ -1,9 +1,10 @@
 app [target] {
 	deflate: "../package/main.roc",
-	fuzz: platform "https://github.com/lukewilliamboswell/roc-fuzz/releases/download/0.7.0/HBigHQhVZWEF2EkLxpYK35u8P6UNsAmPYxpNFTxXK1Br.tar.zst",
+	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst",
 }
 
-import fuzz.Fuzz
+import star.Fuzz
+import star.Star
 import deflate.Deflate
 
 ## Any bytes, decoded under any output bound.
@@ -39,7 +40,7 @@ test! = |input| {
 	}
 	bounds : Deflate.Bounds
 	bounds = { max_output: input.max_output }
-	{ value: bounded, stats } = Fuzz.measure!("decompress-bounded", || Deflate.decompress(input.stream, bounds))
+	{ value: bounded, stats } = Star.measure!("decompress-bounded", || Deflate.decompress(input.stream, bounds))
 	if stats.peak_live_bytes - stats.entry_live_bytes > memory_ceiling(input.max_output) {
 		crash "decompress held more live memory than its bound allows"
 	}

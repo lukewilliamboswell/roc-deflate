@@ -42,7 +42,7 @@ main! = |_| {
 	build!("tests/ratios.roc", "tests/ratios")?
 	run!("./tests/ratios", [])?
 
-	# roc-fuzz's platform runs on Linux x86-64 and Apple Silicon macOS only.
+	# roc-star's platform runs on Linux x86-64 and Apple Silicon macOS only.
 	target = System.target!()
 	fuzzable =
 		match (target.os(), target.arch()) {
@@ -54,7 +54,7 @@ main! = |_| {
 		Stdout.line!("== fuzz targets: examples, allocation ceilings, and a short exploration")?
 		run!("roc", ["fuzz.roc"])?
 	} else {
-		Stdout.line!("== fuzz targets: skipped, roc-fuzz runs on Linux x86-64 and Apple Silicon macOS")?
+		Stdout.line!("== fuzz targets: skipped, roc-star runs on Linux x86-64 and Apple Silicon macOS")?
 	}
 	Ok({})
 }

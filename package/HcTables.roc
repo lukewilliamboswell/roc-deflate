@@ -3,7 +3,7 @@ import HcMatchfinder
 
 ## Hash-chain tables and insertion of positions skipped by a match.
 ## The greedy and lazy parsers share this layout: length-3 hash heads,
-## length-4 hash heads, and window-sized chain links, all stored as U16.
+## length-4 hash heads, and up to a window of chain links, all stored as U16.
 ## The search loops live in CompressLazy so their bounds remain visible
 ## alongside the surrounding parser state. Keep the four copies of
 ## libdeflate's hc_matchfinder_longest_match consistent: the greedy search
@@ -41,7 +41,7 @@ HcTables := [].{
 			# Establish table and initial hash bounds once, before the byte loop.
 			if List.len($head3) < HcMatchfinder.hash3_size
 				or List.len($head4) < HcMatchfinder.hash4_size
-				or List.len($chain) < Matchfinder.window_size
+				or List.len($chain) < in_end.min(Matchfinder.window_size)
 				or nh3_0 >= HcMatchfinder.hash3_size
 				or nh4_0 >= HcMatchfinder.hash4_size {
 				crash "HcTables.skip_bytes: invalid tables or hash"

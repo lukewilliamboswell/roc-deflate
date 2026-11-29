@@ -16,14 +16,12 @@
       let
         pkgs = import nixpkgs { inherit system; };
 
-        # Temporary: the prebuilt nightly instead of roc-nix, which cannot
-        # build a520eed (a Zig compile error in src/unbundle/download.zig).
         # Keep `nightly` equal to the `roc:` the workflows pin.
-        nightly = "nightly-2026-11-18-a520eed";
+        nightly = "nightly-2026-11-27-f79ae91";
         asset = {
-          x86_64-linux = { name = "linux_x86_64"; hash = "sha256-2TlUlfndB8OWKcM/FW9/7mjo0i+KdkUi5c3RzDCHm1E="; };
-          aarch64-linux = { name = "linux_arm64"; hash = "sha256-Fvsr1azozXjjSFQ2OYBk0svl4o08hOFVskYNMhAXIsM="; };
-          aarch64-darwin = { name = "macos_apple_silicon"; hash = "sha256-O5ujzHNX5HkW8DaJl5vmw1wZhqH9WlS/DQbqYJ/gZI0="; };
+          x86_64-linux = { name = "linux_x86_64"; hash = "sha256-eGE3i2nnzJJ9+G2CvFBTuZxqQZIS15FDQ+7+oflSrB8="; };
+          aarch64-linux = { name = "linux_arm64"; hash = "sha256-rQHT++FJc5yf3hg3OT/d60cPijhG++mX+Va/MfpQbAA="; };
+          aarch64-darwin = { name = "macos_apple_silicon"; hash = "sha256-6UZW91pBThgy1fjMI3qJMRGZIPuT9kjpDu7DNKtFPss="; };
         }.${system};
         roc = pkgs.stdenvNoCC.mkDerivation {
           pname = "roc";

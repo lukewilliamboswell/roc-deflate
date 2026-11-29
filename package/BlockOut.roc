@@ -287,6 +287,7 @@ BlockOut := [].{
 		bitcount : U64,
 		seqs : List(Sequence),
 		items : List(U64),
+		packed : List(U64),
 		litlen_lens : List(U8),
 		litlen_codewords : List(U32),
 		offset_lens : List(U8),
@@ -300,10 +301,9 @@ BlockOut := [].{
 	## A codeword and its length in one word: the codeword in the low half
 	## and the length above it. The writer then looks each symbol up once and
 	## keeps one table live instead of two.
-	pack_codes : List(U32), List(U8) -> List(U64)
-	pack_codes = |codewords, lens| {
-		n = List.len(codewords)
-		var $packed = List.with_capacity(n)
+	append_codes : List(U64), List(U32), List(U8), U64 -> List(U64)
+	append_codes = |packed, codewords, lens, n| {
+		var $packed = packed
 		var $i = 0.U64
 		while $i < n {
 			word = (List.get(codewords, $i) ?? 0).to_u64().bitwise_or((List.get(lens, $i) ?? 0).to_u64().shl_wrap(32))
@@ -316,10 +316,10 @@ BlockOut := [].{
 	## Everything a match's offset needs in one word: the codeword in the low
 	## 16 bits, its length above that, the extra bit count above that, and the
 	## slot's base offset in the high half.
-	pack_offsets : List(U32), List(U8) -> List(U64)
-	pack_offsets = |codewords, lens| {
+	append_offsets : List(U64), List(U32), List(U8) -> List(U64)
+	append_offsets = |packed, codewords, lens| {
 		n = List.len(codewords)
-		var $packed = List.with_capacity(n)
+		var $packed = packed
 		var $i = 0.U64
 		while $i < n {
 			word = (List.get(codewords, $i) ?? 0).to_u64()
@@ -330,18 +330,6 @@ BlockOut := [].{
 			$i = $i + 1
 		}
 		$packed
-	}
-
-	## A packed table padded to `n` entries: a lookup indexed by a field whose
-	## width the table's own size does not cover then needs no bounds test.
-	pad_packed : List(U64), U64 -> List(U64)
-	pad_packed = |packed, n| {
-		len = List.len(packed)
-		if len < n {
-			List.concat(packed, List.repeat(0.U64, n - len))
-		} else {
-			packed
-		}
 	}
 
 	## The sequence writer's three packed tables share one list, so its loop
@@ -499,8 +487,8 @@ BlockOut := [].{
 	## with the literals themselves read back out of the input. The near-optimal
 	## parser hands over `items`, its path nodes, each with the packed entry for
 	## its position in the high half. `use_items` selects between them.
-	flush_block : List(U8), U64, U64, List(U8), U64, U64, List(BlockOut.Sequence), List(U32), List(U32), List(U8), List(U32), List(U8), List(U32), List(U8), List(U32), List(U8), List(U32), List(U64), U64, U64 -> FlushResult
-	flush_block = |out_0, bitbuf_0, bitcount_0, input, block_begin, block_length_0, seqs, freqs_litlen, freqs_offset, litlen_lens, litlen_codewords, offset_lens, offset_codewords, s_litlen_lens, s_litlen_codewords, s_offset_lens, s_offset_codewords, items, use_items, is_final| {
+	flush_block : List(U8), U64, U64, List(U8), U64, U64, List(BlockOut.Sequence), List(U32), List(U32), List(U8), List(U32), List(U8), List(U32), List(U8), List(U32), List(U8), List(U32), List(U64), U64, U64, List(U64) -> FlushResult
+	flush_block = |out_0, bitbuf_0, bitcount_0, input, block_begin, block_length_0, seqs, freqs_litlen, freqs_offset, litlen_lens, litlen_codewords, offset_lens, offset_codewords, s_litlen_lens, s_litlen_codewords, s_offset_lens, s_offset_codewords, items, use_items, is_final, packed_0| {
 		precode = BlockOut.precompute_huffman_header(litlen_lens, offset_lens)
 
 		# Cost of the dynamic Huffman header: the three length counts, the
@@ -613,6 +601,7 @@ BlockOut := [].{
 				bitcount: $bitcount,
 				seqs,
 				items,
+				packed: packed_0,
 				litlen_lens,
 				litlen_codewords,
 				offset_lens,
@@ -745,12 +734,16 @@ BlockOut := [].{
 				$item_at = $item_at.plus_wrap(length)
 			}
 
+			var $packed = packed_0
 			if use_items == 0 {
-				# Only the sequence writer reads the packed tables.
-				packed = BlockOut.pad_packed(BlockOut.pack_codes(w_litlen_codewords, w_litlen_lens), BlockOut.packed_full_base)
-					.concat(BlockOut.pad_packed(BlockOut.pack_codes(full_codewords, full_lens), 512))
-					.concat(BlockOut.pad_packed(BlockOut.pack_offsets(w_offset_codewords, w_offset_lens), 32))
-				written = BlockOut.write_sequences($out, $bitbuf, $bitcount, input, $in_next, seqs, packed)
+				# Fill the three regions in one workspace and carry it to the next block.
+				$packed = List.reserve(List.clear($packed), BlockOut.packed_size)
+				$packed = BlockOut.append_codes($packed, w_litlen_codewords, w_litlen_lens, BlockOut.packed_full_base)
+				$packed = BlockOut.append_codes($packed, full_codewords, full_lens, 512)
+				$packed = BlockOut.append_offsets($packed, w_offset_codewords, w_offset_lens)
+				# The offset index is five bits even when the dynamic alphabet is smaller.
+				$packed = $packed.concat(List.repeat(0.U64, BlockOut.packed_size - List.len($packed)))
+				written = BlockOut.write_sequences($out, $bitbuf, $bitcount, input, $in_next, seqs, $packed)
 				$out = written.out
 				$bitbuf = written.bitbuf
 				$bitcount = written.bitcount
@@ -774,6 +767,7 @@ BlockOut := [].{
 				bitcount: $bitcount,
 				seqs,
 				items,
+				packed: $packed,
 				litlen_lens,
 				litlen_codewords,
 				offset_lens,

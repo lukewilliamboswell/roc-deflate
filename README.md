@@ -65,7 +65,9 @@ Deflate.decompress(entry_bytes, { max_output: declared, expected_size: Declared(
 
 `expected_size: Declared(n)` reserves `n` bytes of output up front, never more than `max_output`, so a truthful size decodes without reallocating. It is a hint, not a check: pass the same `n` as `max_output` to enforce it. Without a declared size, `decompress` starts with room for three times the input.
 
-To decompress many streams, pass one `Deflate.decoder()` through `Deflate.decompress_with`, which hands it back with the output, so its decode tables are allocated once. `Deflate.compressor(level)` and `Deflate.compress_with` do the same for the compressor's matchfinder tables, which are 128 to 512 KiB depending on the level. Either gives exactly the bytes the one-off call does.
+To decompress many streams, pass one `Deflate.decoder()` through `Deflate.decompress_with`, which hands it back with the output, so its decode tables are allocated once. `Deflate.compressor(level)` and `Deflate.compress_with` do the same for the compressor's matchfinder tables, whose sizes depend on the level and input length. Either gives exactly the bytes the one-off call does.
+
+For many level-six streams of at most 16 KiB, pass `Deflate.short_compressor()` through `Deflate.compress_short_into`. It appends to the output buffer you supply and returns the workspace with the output. Inputs above `Deflate.short_input_limit` return `Err(TooLarge)`.
 
 ## Gzip
 
@@ -115,9 +117,9 @@ Reproduce it on your machine with `nix develop -c ./benchmark/compress.roc [leve
 
 ### Measuring cost
 
-[benchmark/workloads.roc](benchmark/workloads.roc) holds workloads for the `bench` command of [roc-star](https://github.com/lukewilliamboswell/roc-star), which reports retired instructions, time, bytes allocated and peak live memory per run, how each grows with the size, and which functions and lines they come from. It covers many small streams compressed one at a time and through one `Compressor`, one stream of growing size at a level of each parser, noise and zeros, and decompression of one large stream and of many small ones, with and without one `Decoder`.
+[benchmark/workloads.roc](benchmark/workloads.roc) holds workloads for the `bench` command of [roc-star](https://github.com/lukewilliamboswell/roc-star), which reports retired instructions, time, bytes allocated and peak live memory per run, how each grows with the size, and which functions and lines they come from. It covers many small streams compressed one at a time and through a reusable `Compressor` or `ShortCompressor`, one stream of growing size at a level of each parser, noise and zeros, and decompression of one large stream and of many small ones, with and without one `Decoder`.
 
-roc-star has no release yet, so the app finds its platform in a checkout of roc-star beside this one (`../roc-fuzz`), and CI does not build it. Build it with `--debug`, without `--fuzz`, to a new output path each time, then run it:
+The workloads and fuzz targets pin [roc-star 0.9.0-rc1](https://github.com/lukewilliamboswell/roc-star/releases/tag/0.9.0-rc1) and use Roc nightly-2026-11-27-f79ae91. Build the workloads with `--debug` and without `--fuzz`, then run them:
 
 ```sh
 roc build --debug benchmark/workloads.roc --output=/tmp/deflate-bench-1
@@ -144,7 +146,7 @@ Quite nice!
 
 ## Fuzzing
 
-`./fuzz.roc` builds each [roc-fuzz](https://github.com/lukewilliamboswell/roc-fuzz) target in [fuzz/](fuzz/), runs its declared examples, and explores for two seconds; `./fuzz.roc 600` explores for ten minutes each, keeping the corpora under `.fuzz/`. `tests.roc` runs the two-second smoke. The targets check:
+`./fuzz.roc` builds each [roc-star](https://github.com/lukewilliamboswell/roc-star) target in [fuzz/](fuzz/), runs its declared examples, and explores for two seconds; `./fuzz.roc 600` explores for ten minutes each, keeping the corpora under `.fuzz/`. `tests.roc` runs the two-second smoke. The targets check:
 
 - `inflate_bytes`: any bytes, under any bound, decode to `Ok` or a named error, the same answer twice and through a fresh `Decoder`, and the bound agrees exactly with an unbounded decode,
 - `compress_round_trip`: structured plaintext at every level round-trips, stays within `compress_bound`, and gives the same bytes through `compress_into`, and a bound cuts the output off exactly at its length,

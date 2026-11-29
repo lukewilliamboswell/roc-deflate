@@ -757,11 +757,13 @@ CompressOptimal := [].{
 		var $out = List.reserve(out, 5 * ((in_end + CompressLazy.min_block_length - 1) // CompressLazy.min_block_length).max(1) + in_end)
 		var $bitbuf = 0.U64
 		var $bitcount = 0.U64
+		var $packed = []
 
 		# The matchfinder's tables (one list) and the two big per-block arrays
 		# are held as separate values rather than in one record: a record of lists is
 		# copied whenever it crosses a call boundary.
-		var $mf = Matchfinder.reset_nodes(mf_0, BtMatchfinder.table_size)
+		mf_size = BtMatchfinder.table_size(in_end).max(List.len(mf_0))
+		var $mf = Matchfinder.reset_nodes(mf_0, mf_size)
 		var $nh3 = 0.U64
 		var $nh4 = 0.U64
 
@@ -1283,7 +1285,9 @@ CompressOptimal := [].{
 				$nodes,
 				$use_items,
 				$is_final,
+				$packed,
 			)
+			$packed = flushed.packed
 			$out = flushed.out
 			$bitbuf = flushed.bitbuf
 			$bitcount = flushed.bitcount

@@ -1,9 +1,10 @@
 app [target] {
 	deflate: "../package/main.roc",
-	fuzz: platform "https://github.com/lukewilliamboswell/roc-fuzz/releases/download/0.7.0/HBigHQhVZWEF2EkLxpYK35u8P6UNsAmPYxpNFTxXK1Br.tar.zst",
+	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst",
 }
 
-import fuzz.Fuzz
+import star.Fuzz
+import star.Star
 import deflate.Deflate
 import Plaintext
 
@@ -44,8 +45,8 @@ test! = |input| {
 	}
 	texts = input.texts.map(Plaintext.expand)
 
-	{ value: reused, stats: reused_stats } = Fuzz.measure!("compress-with", || compress_all(Deflate.compressor(level), texts))
-	{ value: independent, stats: independent_stats } = Fuzz.measure!("compress-independent", || texts.map(|text| Deflate.compress(text, level)))
+	{ value: reused, stats: reused_stats } = Star.measure!("compress-with", || compress_all(Deflate.compressor(level), texts))
+	{ value: independent, stats: independent_stats } = Star.measure!("compress-independent", || texts.map(|text| Deflate.compress(text, level)))
 	if reused != independent {
 		crash "compress_with gave different bytes than compress"
 	}
@@ -64,7 +65,7 @@ test! = |input| {
 	# stream's only allocation is its output.
 	streams = List.map2(reused, texts, |stream, text| { stream, size: List.len(text) })
 	warm = decompress_all(Deflate.decoder(), streams).decoder
-	{ value: decoded, stats: decoded_stats } = Fuzz.measure!("decompress-with", || decompress_all(warm, streams).outputs)
+	{ value: decoded, stats: decoded_stats } = Star.measure!("decompress-with", || decompress_all(warm, streams).outputs)
 	if decoded != texts.map(|plain| Ok(plain)) {
 		crash "decompress_with did not give back the plaintexts"
 	}

@@ -1,9 +1,10 @@
 app [target] {
 	deflate: "../package/main.roc",
-	fuzz: platform "https://github.com/lukewilliamboswell/roc-fuzz/releases/download/0.7.0/HBigHQhVZWEF2EkLxpYK35u8P6UNsAmPYxpNFTxXK1Br.tar.zst",
+	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst",
 }
 
-import fuzz.Fuzz
+import star.Fuzz
+import star.Star
 import deflate.Deflate
 # `Deflate.compress(List.repeat(0, 8_388_608), 6)`: 8,482 bytes that inflate to
 # 8 MiB. tests/harness.roc checks the file is still exactly that stream.
@@ -41,7 +42,7 @@ test! = |input| {
 	}
 	bounds : Deflate.Bounds
 	bounds = { max_output: input.max_output, expected_size: Declared(input.declared) }
-	{ value: result, stats } = Fuzz.measure!("decompress-bomb", || Deflate.decompress(bomb, bounds))
+	{ value: result, stats } = Star.measure!("decompress-bomb", || Deflate.decompress(bomb, bounds))
 	expected = if input.max_output >= bomb_size {
 		Ok(List.repeat(0, bomb_size))
 	} else {

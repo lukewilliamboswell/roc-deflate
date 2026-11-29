@@ -1,15 +1,13 @@
 app [target] {
 	deflate: "../package/main.roc",
-	star: platform "../../roc-fuzz/platform/main.roc",
+	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst",
 }
 
 ## Cost workloads for roc-star's `bench`: retired instructions, time, bytes
 ## allocated and peak live memory per stream, and how each grows with the
 ## size, attributed to the package's functions and lines.
 ##
-## roc-star has no release yet, so this app finds its platform in a checkout
-## of roc-star beside this repository (../roc-fuzz), and CI does not build
-## it. See "Measuring cost" in the README:
+## See "Measuring cost" in the README:
 ##
 ##     roc build --debug benchmark/workloads.roc --output=/tmp/deflate-bench-1
 ##     /tmp/deflate-bench-1 bench --agent --output=/tmp/deflate-bench
@@ -95,6 +93,19 @@ compress_reusing = |inputs, level| {
 	$total
 }
 
+## Level-six streams through the workspace for inputs up to 16 KiB.
+compress_short_reusing : List(List(U8)) -> U64
+compress_short_reusing = |inputs| {
+	var $comp = Deflate.short_compressor()
+	var $total = 0
+	for input in inputs {
+		done = Deflate.compress_short_into($comp, input, []) ?? crash "benchmark input exceeds the short-stream limit"
+		$comp = done.compressor
+		$total = $total + done.output.len()
+	}
+	$total
+}
+
 ## The decompressed length, or a crash: a workload must not measure a failure.
 inflate : List(U8) -> U64
 inflate = |stream|
@@ -143,7 +154,7 @@ text_at : Str, Deflate.Level -> Target
 text_at = |label, level|
 	Bench.workload({
 		name: "text, ${label}",
-		sizes: byte_sizes,
+		cases: byte_sizes,
 		setup: |n| text(n),
 		run: |input| Deflate.compress(input, level).len(),
 	})
@@ -151,27 +162,33 @@ text_at = |label, level|
 target = Star.suite([
 	Bench.workload({
 		name: "many small streams, level 6",
-		sizes: stream_counts,
+		cases: stream_counts,
 		setup: |count| streams(count),
 		run: |inputs| compress_each(inputs, 6),
 	}),
 	Bench.workload({
 		name: "many small streams, level 1",
-		sizes: stream_counts,
+		cases: stream_counts,
 		setup: |count| streams(count),
 		run: |inputs| compress_each(inputs, 1),
 	}),
 	Bench.workload({
 		name: "many small streams, level 10",
-		sizes: stream_counts,
+		cases: stream_counts,
 		setup: |count| streams(count),
 		run: |inputs| compress_each(inputs, 10),
 	}),
 	Bench.workload({
 		name: "many small streams, one compressor, level 6",
-		sizes: stream_counts,
+		cases: stream_counts,
 		setup: |count| streams(count),
 		run: |inputs| compress_reusing(inputs, 6),
+	}),
+	Bench.workload({
+		name: "many small streams, short compressor, level 6",
+		cases: stream_counts,
+		setup: |count| streams(count),
+		run: compress_short_reusing,
 	}),
 	text_at("level 1 (hash table)", 1),
 	text_at("level 4 (greedy)", 4),
@@ -180,31 +197,31 @@ target = Star.suite([
 	text_at("level 12 (near-optimal)", 12),
 	Bench.workload({
 		name: "noise, level 6",
-		sizes: byte_sizes,
+		cases: byte_sizes,
 		setup: |n| noise(n),
 		run: |input| Deflate.compress(input, 6).len(),
 	}),
 	Bench.workload({
 		name: "zeros, level 6",
-		sizes: byte_sizes,
+		cases: byte_sizes,
 		setup: |n| List.repeat(0, n),
 		run: |input| Deflate.compress(input, 6).len(),
 	}),
 	Bench.workload({
 		name: "decompress text",
-		sizes: byte_sizes,
+		cases: byte_sizes,
 		setup: |n| Deflate.compress(text(n), 6),
 		run: |stream| inflate(stream),
 	}),
 	Bench.workload({
 		name: "decompress many small streams",
-		sizes: stream_counts,
+		cases: stream_counts,
 		setup: |count| streams(count).map(|s| Deflate.compress(s, 6)),
 		run: |inputs| inflate_each(inputs),
 	}),
 	Bench.workload({
 		name: "decompress many small streams, one decoder",
-		sizes: stream_counts,
+		cases: stream_counts,
 		setup: |count| streams(count).map(|s| Deflate.compress(s, 6)),
 		run: |inputs| inflate_reusing(inputs),
 	}),
