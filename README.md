@@ -18,7 +18,7 @@ View the API documentation at [https://niclas-ahden.github.io/roc-deflate/](http
 ```roc
 app [main!] {
     pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
-    deflate: "https://github.com/lukewilliamboswell/roc-deflate/releases/download/0.6.0-rc6/jJxBcoEy8qJBsuZcCCyGA3MrjbofQbePAcMrYH6MKrB.tar.zst",
+    deflate: "https://github.com/lukewilliamboswell/roc-deflate/releases/download/0.6.0-rc7/jJxBcoEy8qJBsuZcCCyGA3MrjbofQbePAcMrYH6MKrB.tar.zst",
 }
 
 import pf.Stdout
@@ -119,7 +119,7 @@ Reproduce it on your machine with `nix develop -c ./benchmark/compress.roc [leve
 
 [benchmark/workloads.roc](benchmark/workloads.roc) holds workloads for the `bench` command of [roc-star](https://github.com/lukewilliamboswell/roc-star), which reports retired instructions, time, bytes allocated and peak live memory per run, how each grows with the size, and which functions and lines they come from. It covers many small streams compressed one at a time and through a reusable `Compressor` or `ShortCompressor`, one stream of growing size at a level of each parser, noise and zeros, and decompression of one large stream and of many small ones, with and without one `Decoder`.
 
-The workloads and fuzz targets pin [roc-star 0.9.0-rc1](https://github.com/lukewilliamboswell/roc-star/releases/tag/0.9.0-rc1) and use Roc nightly-2026-11-27-f79ae91. Build the workloads with `--debug` and without `--fuzz`, then run them:
+The workloads and fuzz targets pin [roc-star 0.12.1](https://github.com/lukewilliamboswell/roc-star/releases/tag/0.12.1) and use Roc nightly-2026-11-27-f79ae91. Build the workloads with `--debug` and without `--fuzz`, then run them:
 
 ```sh
 roc build --debug benchmark/workloads.roc --output=/tmp/deflate-bench-1

@@ -1,6 +1,6 @@
 app [target] {
 	deflate: "../package/main.roc",
-	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst",
+	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.12.1/CjMze4KByNnYZDSbv1N3NyGWAbbuMA4mJExQ7mLUuLQ9.tar.zst",
 }
 
 import star.Fuzz
@@ -138,8 +138,8 @@ output_scratch = 40
 warm_decode_overhead_ceiling : U64
 warm_decode_overhead_ceiling = 2_000
 
-text : List(U8)
-text = "the cat, the cow, the crow, then the cricket saw the cow again and again".to_utf8()
+example_text : List(U8)
+example_text = "the cat, the cow, the crow, then the cricket saw the cow again and again".to_utf8()
 
 example : Str, U64, List(List(Plaintext.Piece)) -> Fuzz.Example(Input)
 example = |name, level, texts| Fuzz.example({ name, revision: "1", make: || Input.{ texts, level } })
@@ -148,10 +148,10 @@ target = Fuzz.target_with!({
 	name: "state-reuse",
 	examples: [
 		example("none", 6, []),
-		example("one-stored", 0, [[{ literal: text, back: 0, len: 0 }]]),
-		example("mixed-1", 1, [[{ literal: text, back: 30, len: 1_000 }], [{ literal: [1, 2], back: 0, len: 0 }], [{ literal: text, back: 3, len: 900 }]]),
-		example("mixed-6", 6, [[{ literal: text, back: 30, len: 1_000 }], [{ literal: [1, 2], back: 0, len: 0 }], [{ literal: text, back: 3, len: 900 }]]),
-		example("mixed-12", 12, [[{ literal: text, back: 30, len: 1_000 }], [{ literal: [1, 2], back: 0, len: 0 }], [{ literal: text, back: 3, len: 900 }]]),
+		example("one-stored", 0, [[{ literal: example_text, back: 0, len: 0 }]]),
+		example("mixed-1", 1, [[{ literal: example_text, back: 30, len: 1_000 }], [{ literal: [1, 2], back: 0, len: 0 }], [{ literal: example_text, back: 3, len: 900 }]]),
+		example("mixed-6", 6, [[{ literal: example_text, back: 30, len: 1_000 }], [{ literal: [1, 2], back: 0, len: 0 }], [{ literal: example_text, back: 3, len: 900 }]]),
+		example("mixed-12", 12, [[{ literal: example_text, back: 30, len: 1_000 }], [{ literal: [1, 2], back: 0, len: 0 }], [{ literal: example_text, back: 3, len: 900 }]]),
 	],
 	generator: Input.generator_for(Default),
 	test!,

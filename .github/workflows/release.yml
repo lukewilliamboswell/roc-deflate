@@ -28,7 +28,7 @@ jobs:
       roc: nightly-2026-11-27-f79ae91
       label: Tests
       setup: .github/scripts/install-libdeflate.sh
-      os: '["ubuntu-24.04", "macos-15"]'
+      os: '["ubuntu-24.04", "macos-26"]'
 
   draft:
     name: Draft
